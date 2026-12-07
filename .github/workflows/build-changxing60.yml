@@ -1,0 +1,192 @@
+name: Build changxing60 package
+
+# First cut: builds the changxing60 (ZTE 7552N) installer package from source
+# on a clean ARM64 runner, reusing the repo's own local-build entry points.
+# Manual trigger only. Needs the stock dumps in the repo first (see below).
+#
+# Required inputs that are NOT in this repo and must be added to the fork:
+#   dumps/changxing60-stock/boot_a.img   (64 MiB stock boot, from the phone backup)
+#   dumps/changxing60-stock/misc-head.bin (4096 bytes, bootloader_control from misc)
+# Without them the job stops after the kernel/rootfs build with instructions.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the finished package as a workflow artifact
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  TZ: CST-8
+  E5_WRT_VER: '25.12.5'
+  # Pinned kernel source revision from tools/build-layout.json (local_kernel_build).
+  KERNEL_REV: 020b970e351eee3887e6caaf2d653926e7086e44
+  WORKSPACE: ${{ github.workspace }}/ci-work
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+          repository: Enceka/linux-lts-e5
+          ref: ${{ env.KERNEL_REV }}
+          path: ci-work/sources/e5-kernel
+          fetch-depth: 128
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+          repository: Enceka/infoscreen
+          ref: main
+          path: ci/infoscreen
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+          repository: Enceka/infoscreen-plugins
+          ref: main
+          path: ci/infoscreen-plugins
+          persist-credentials: false
+
+      - name: Install host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm make bc bison flex libssl-dev libelf-dev dwarves \
+            gcc-aarch64-linux-gnu cpio lz4 e2fsprogs binutils python3 qemu-user-static binfmt-support \
+            gzip tar xz-utils
+          sudo update-binfmts --enable qemu-x86_64
+
+      - name: Lay out the build workspace
+        run: |
+          mkdir -p "$WORKSPACE/sources" "$WORKSPACE/kernels" "$WORKSPACE/objects"
+          # The profile kernel builder mounts an overlay view over this donor.
+          git -C "$WORKSPACE/sources/e5-kernel" rev-parse HEAD
+
+      - name: Build a static ARM64 busybox
+        run: |
+          mkdir -p work/busybox/ext/usr/bin
+          curl -fsSL -o /tmp/busybox.tar.bz2 https://busybox.net/downloads/busybox-1.36.1.tar.bz2
+          tar -xjf /tmp/busybox.tar.bz2 -C /tmp
+          cd /tmp/busybox-1.36.1
+          make defconfig
+          sed -i 's/# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config
+          make -j4 CROSS_COMPILE=aarch64-linux-gnu-
+          cp busybox "$GITHUB_WORKSPACE/work/busybox/ext/usr/bin/busybox"
+          file "$GITHUB_WORKSPACE/work/busybox/ext/usr/bin/busybox"
+
+      # The changxing60 kernel build needs the verified M8 platform baseline
+      # (tools/build-layout.json: changxing60.platform_config). Build M8 first
+      # through the same overlay entry point and reuse its .config.
+      - name: Build the M8 kernel (baseline for changxing60)
+        run: |
+          sudo python3 tools/build-release.py run --workspace "$WORKSPACE" \
+            --label m8-kernel -- python3 tools/build-profile-kernel.py \
+            --workspace "$WORKSPACE" --profile m8 --jobs 4
+          cp "$WORKSPACE/objects/m8/.config" "$WORKSPACE/kernels/m8/config"
+          grep -E "CONFIG_SPRD_UMS9620_CLK=|CONFIG_PINCTRL_SPRD_QOGIRN6PRO=" "$WORKSPACE/kernels/m8/config"
+
+      - name: Build the changxing60 kernel
+        run: |
+          sudo python3 tools/build-release.py run --workspace "$WORKSPACE" \
+            --label changxing60-kernel -- python3 tools/build-profile-kernel.py \
+            --workspace "$WORKSPACE" --profile changxing60 --jobs 4
+          ls "$WORKSPACE/kernels/changxing60"
+
+      - name: Build patched ModemManager and BlueZ
+        run: |
+          bash openwrt/build-modemmanager.sh
+          bash openwrt/build-bluez.sh
+          sh openwrt/build-screen-wayland.sh
+          docker volume rm e5-openwrt-src || true
+          ls out/openwrt/*.apk
+
+      - name: Build the clean generic rootfs
+        env:
+          E5_STANDALONE: '1'
+          E5_DEVICE_FILES: '0'
+          UNISOC_WORKSPACE: ${{ env.WORKSPACE }}
+        run: |
+          export E5_KBUILD="$WORKSPACE/objects/changxing60"
+          export E5_BUSYBOX="$GITHUB_WORKSPACE/work/busybox/ext/usr/bin/busybox"
+          export E5_INFOSCREEN="$GITHUB_WORKSPACE/ci/infoscreen"
+          export E5_INFOSCREEN_PLUGINS="$GITHUB_WORKSPACE/ci/infoscreen-plugins"
+          bash openwrt/build-rootfs.sh
+          ls -la out/openwrt/ work/openwrt/*.tar.gz
+          # The apk image build-profile-tf.py expects by default.
+          docker tag e5-openwrt-base:$E5_WRT_VER mu300-openwrt-base:$E5_WRT_VER
+
+      - name: Stage the packaging inputs
+        run: |
+          mkdir -p "$WORKSPACE/base/e5"
+          tar -xzf "work/openwrt/e5-openwrt-$E5_WRT_VER-generic-rootfs.tar.gz" -C "$WORKSPACE/base/e5"
+          ls "$WORKSPACE/base/e5/sbin/sysupgrade.openwrt"
+          # Default UCI config tar (only etc/config, etc/hosts, etc/ethers are read).
+          mkdir -p work/e5-port /tmp/pristine-rootfs
+          tar -xzf "work/openwrt/openwrt-$E5_WRT_VER-armsr-armv8-rootfs.tar.gz" -C /tmp/pristine-rootfs
+          tar -cf work/e5-port/clean-openwrt-base.tar -C /tmp/pristine-rootfs etc/config etc/hosts etc/ethers
+          # UFS identity helper: built here, placed where the packager reads it.
+          python3 tools/build-ufs-id.py
+          mkdir -p "$WORKSPACE/base/e5/usr/libexec"
+          cp out/changxing60/ufs-id "$WORKSPACE/base/e5/usr/libexec/e5-ufs-id"
+          python3 tools/build-release.py plan --workspace "$WORKSPACE" --profiles changxing60
+
+      - name: Prepare the locked installer inputs
+        run: |
+          python3 tools/build-release.py prepare-installers --workspace "$WORKSPACE" --label installer-inputs
+          ls "$WORKSPACE/artifacts/openwrt-tools/e59c3f3"
+
+      - name: Check the stock dumps
+        id: dumps
+        run: |
+          if [ -f dumps/changxing60-stock/boot_a.img ] && [ -f dumps/changxing60-stock/misc-head.bin ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+            ls -la dumps/changxing60-stock/
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::error::Missing stock dumps. Add to this fork and re-run:"
+            echo "::error::  dumps/changxing60-stock/boot_a.img (64 MiB stock boot from the phone backup)"
+            echo "::error::  dumps/changxing60-stock/misc-head.bin (4096 bytes, bootloader_control at 0x800 in misc)"
+            exit 1
+          fi
+
+      - name: Assemble the changxing60 package
+        if: steps.dumps.outputs.present == 'true'
+        run: |
+          sudo python3 tools/build-release.py package --workspace "$WORKSPACE" \
+            --profiles changxing60 --label changxing60-ci
+          ls -la out/releases/
+
+      - name: Upload the finished package
+        if: steps.dumps.outputs.present == 'true' && inputs.publish
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: changxing60-package-${{ github.run_id }}
+          path: |
+            out/releases/*/changxing60-*.zip
+            out/releases/*/changxing60-*.zip.sha256
+            out/releases/*/changxing60-*.json
+            out/releases/*/BUILD-RUN.json
+          if-no-files-found: error
+
+      - name: Upload intermediate build outputs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: changxing60-intermediates-${{ github.run_id }}
+          path: |
+            ${{ env.WORKSPACE }}/kernels/changxing60/
+            work/openwrt/e5-openwrt-25.12.5-generic-rootfs.tar.gz
+            out/build-logs/
+          if-no-files-found: ignore
