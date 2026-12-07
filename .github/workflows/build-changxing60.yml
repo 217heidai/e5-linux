@@ -91,14 +91,23 @@ jobs:
 
       # The changxing60 kernel build needs the verified M8 platform baseline
       # (tools/build-layout.json: changxing60.platform_config). Build M8 first
-      # through the same overlay entry point and reuse its .config.
+      # and reuse its .config.
       - name: Build the M8 kernel (baseline for changxing60)
+        env:
+          JOBS: '4'
         run: |
-          sudo python3 tools/build-release.py run --workspace "$WORKSPACE" \
-            --label m8-kernel -- python3 tools/build-profile-kernel.py \
-            --workspace "$WORKSPACE" --profile m8 --jobs 4
-          cp "$WORKSPACE/objects/m8/.config" "$WORKSPACE/kernels/m8/config"
-          grep -E "CONFIG_SPRD_UMS9620_CLK=|CONFIG_PINCTRL_SPRD_QOGIRN6PRO=" "$WORKSPACE/kernels/m8/config"
+          # Upstream CI builds m8 with build-probe.sh directly (no overlay view).
+          # build-profile-kernel.py's overlay view breaks power.py patch 0006 in CI,
+          # while the same prepare passes on a plain tree (verified locally).
+          kernel="$WORKSPACE/sources/e5-kernel"
+          objects="$WORKSPACE/objects/m8"
+          output="$WORKSPACE/kernels/m8"
+          M8_KERNEL="$kernel" M8_BUILD="$objects" M8_OUT="$output" bash devices/m8/build-probe.sh
+          python3 devices/m8/package-kernel.py --build "$objects" --out "$output"
+          python3 devices/common/test_fuel_gauge.py "$kernel"
+          python3 devices/common/test_fgu_latch.py "$kernel"
+          python3 devices/common/test_charger_jeita.py "$kernel"
+          grep -E "CONFIG_SPRD_UMS9620_CLK=|CONFIG_PINCTRL_SPRD_QOGIRN6PRO=" "$output/config"
 
       - name: Build the changxing60 kernel
         run: |
