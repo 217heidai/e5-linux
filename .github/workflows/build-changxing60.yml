@@ -82,6 +82,9 @@ jobs:
           cd /tmp/busybox-1.36.1
           make defconfig
           sed -i 's/# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config
+          # tc references the CBQ qdisc (TCA_CBQ_*), removed from Linux 6.8
+          # headers; the boot/flash flow never uses tc, so drop the applet.
+          sed -i 's/^CONFIG_TC=y/# CONFIG_TC is not set/' .config
           make -j4 CROSS_COMPILE=aarch64-linux-gnu-
           cp busybox "$GITHUB_WORKSPACE/work/busybox/ext/usr/bin/busybox"
           file "$GITHUB_WORKSPACE/work/busybox/ext/usr/bin/busybox"
