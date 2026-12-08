@@ -196,7 +196,17 @@ make defconfig >/dev/null
 grep -E "^CONFIG_(GCC_VERSION|LIBC_VERSION|TARGET_ARCH_PACKAGES)=|^(# )?CONFIG_MODEMMANAGER" .config
 if [ ! -f staging_dir/.e5-toolchain-ok ]; then
     echo "== host tools and toolchain (first run)"
-    make tools/install toolchain/install -j"$JOBS" >/build/log 2>&1 || { tail -60 /build/log; exit 1; }
+    make tools/install toolchain/install -j"$JOBS" >/build/log 2>&1 || {
+        echo "parallel tools/install failed; retrying gnulib with -j1 V=s"
+        if make tools/gnulib/compile -j1 V=s; then
+            echo "gnulib passed under -j1 (parallel race); resuming tools/install"
+            make tools/install toolchain/install -j"$JOBS" >/build/log 2>&1 || { tail -120 /build/log; exit 1; }
+        else
+            echo "gnulib still fails under -j1; last lines of build log:"
+            tail -120 /build/log
+            exit 1
+        fi
+    }
     touch staging_dir/.e5-toolchain-ok
 fi
 # the kernel, for the kmod packages the dependencies ask for (ppp wants
