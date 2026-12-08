@@ -23,6 +23,8 @@ permissions:
 env:
   TZ: CST-8
   E5_WRT_VER: '25.12.5'
+  # ccache directory for the kernel builds (restored by actions/cache below).
+  CCACHE_DIR: ${{ github.workspace }}/ci-work/ccache
   # Pinned kernel source revision from tools/build-layout.json (local_kernel_build).
   KERNEL_REV: 020b970e351eee3887e6caaf2d653926e7086e44
   WORKSPACE: ${{ github.workspace }}/ci-work
@@ -65,14 +67,22 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang lld llvm make bc bison flex libssl-dev libelf-dev dwarves \
             gcc-aarch64-linux-gnu cpio lz4 e2fsprogs binutils python3 qemu-user-static binfmt-support \
-            gzip tar xz-utils
+            gzip tar xz-utils ccache
           sudo update-binfmts --enable qemu-x86_64
 
       - name: Lay out the build workspace
         run: |
-          mkdir -p "$WORKSPACE/sources" "$WORKSPACE/kernels" "$WORKSPACE/objects"
+          mkdir -p "$WORKSPACE/sources" "$WORKSPACE/kernels" "$WORKSPACE/objects" "$WORKSPACE/ccache"
           # The profile kernel builder mounts an overlay view over this donor.
           git -C "$WORKSPACE/sources/e5-kernel" rev-parse HEAD
+
+      - name: Restore the kernel ccache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ci-work/ccache
+          key: ccache-kernel-${{ runner.os }}-${{ env.KERNEL_REV }}-${{ hashFiles('devices/m8/build-probe.sh', 'devices/m8/package-kernel.py', 'devices/changxing60/build-kernel.py', 'devices/yuanhang41s/build-kernel.py', 'devices/changxing60/kernel.config', 'upstream/e5-mainline.config', '.github/workflows/build-changxing60.yml') }}
+          restore-keys: |
+            ccache-kernel-${{ runner.os }}-${{ env.KERNEL_REV }}-
 
       - name: Build a static ARM64 busybox
         run: |
@@ -139,7 +149,8 @@ jobs:
           bash openwrt/build-modemmanager.sh
           bash openwrt/build-bluez.sh
           sh openwrt/build-screen-wayland.sh
-          docker volume rm e5-openwrt-src || true
+          # Keep e5-openwrt-src: the rootfs step's helpers reuse this tree
+          # (build-modemmanager.sh documents it as kept between runs).
           ls out/openwrt/*.apk
 
       - name: Build the clean generic rootfs
