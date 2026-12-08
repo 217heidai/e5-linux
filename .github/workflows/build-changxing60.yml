@@ -81,11 +81,11 @@ jobs:
         with:
           path: ci-work/ccache
           key: ccache-kernel-${{ runner.os }}-${{ env.KERNEL_REV }}-${{ hashFiles('devices/m8/build-probe.sh', 'devices/m8/package-kernel.py', 'devices/changxing60/build-kernel.py', 'devices/yuanhang41s/build-kernel.py', 'devices/changxing60/kernel.config', 'upstream/e5-mainline.config', '.github/workflows/build-changxing60.yml') }}
+          # Save the cache even when the run fails, so the next run reuses
+          # the kernels that did compile instead of starting cold again.
+          save-always: true
           restore-keys: |
             ccache-kernel-${{ runner.os }}-${{ env.KERNEL_REV }}-
-            # Save the cache even when the run fails, so the next run reuses
-            # the kernels that did compile instead of starting cold again.
-            save-always: true
 
       - name: Build a static ARM64 busybox
         run: |
