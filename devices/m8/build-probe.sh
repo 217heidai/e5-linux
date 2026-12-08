@@ -60,6 +60,8 @@ Path(sys.argv[2]).write_text(s)
 PY
 cd "$K"
 args=(O="$O" ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu-)
+# ccache (CI caches it) speeds up rebuilds; plain clang when it is absent.
+if command -v ccache >/dev/null 2>&1; then args+=(CC="ccache clang"); fi
 make "${args[@]}" allnoconfig > "$O/config.log"
 scripts/kconfig/merge_config.sh -m -O "$O" "$O/.config" "$O/m8.config" >> "$O/config.log"
 if grep -q '^config NFS_V4_1$' fs/nfs/Kconfig; then
@@ -75,3 +77,4 @@ cp "$O/.config" "$OUT/config"
 cp "$O/include/config/kernel.release" "$OUT/kernel.release"
 python3 "$TOP/upstream/wrap-image.py" "$OUT/Image" "$OUT/Image.lk"
 sha256sum "$OUT/Image" "$OUT/Image.lk" > "$OUT/SHA256SUMS"
+

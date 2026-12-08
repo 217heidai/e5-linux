@@ -76,6 +76,8 @@ def main(*, profile='yuanhang41s', here=HERE):
     (build/'.config').write_text(wanted)
     env=dict(os.environ,LOCALVERSION='')
     command=['make','-C',str(kernel),'O='+str(build),'ARCH=arm64','LLVM=1','LLVM_IAS=1','CROSS_COMPILE=aarch64-linux-gnu-']
+    if shutil.which('ccache'):
+        command.append('CC=ccache clang')
     subprocess.run(command+['olddefconfig'],env=env,check=True)
     subprocess.run(command+['-j'+str(args.jobs),'Image','modules'],env=env,check=True)
     if profile=='y60' and (kernel/'drivers/power/supply/eta6937-charger.c').read_bytes()!=(here/'eta6937-charger.c').read_bytes():
@@ -111,3 +113,4 @@ def main(*, profile='yuanhang41s', here=HERE):
 
 
 if __name__=='__main__':main()
+
