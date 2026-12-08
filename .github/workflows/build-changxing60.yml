@@ -111,10 +111,28 @@ jobs:
 
       - name: Build the changxing60 kernel
         run: |
-          sudo python3 tools/build-release.py run --workspace "$WORKSPACE" \
-            --label changxing60-kernel -- python3 tools/build-profile-kernel.py \
-            --workspace "$WORKSPACE" --profile changxing60 --jobs 4
-          ls "$WORKSPACE/kernels/changxing60"
+          # build-profile-kernel.py's overlay view breaks the patch stack in CI
+          # (run #2 M8 and run #3 changxing60 both failed in ~15 s at prepare),
+          # while the same prepare passes on a plain tree (verified locally).
+          # Build directly like the M8 step above; build-kernel.py already
+          # records container-support.json for the packager.
+          kernel="$WORKSPACE/sources/e5-kernel"
+          objects="$WORKSPACE/objects/changxing60"
+          output="$WORKSPACE/kernels/changxing60"
+          python3 devices/changxing60/build-kernel.py --kernel "$kernel" \
+            --build "$objects" --base-config "$WORKSPACE/kernels/m8/config" \
+            --out "$output" --jobs 4
+          python3 devices/common/test_display_family.py --kernel "$kernel" --profile changxing60
+          python3 devices/common/test_fuel_gauge.py "$kernel"
+          python3 devices/common/test_fgu_latch.py "$kernel"
+          python3 devices/common/test_charger_jeita.py "$kernel"
+          python3 devices/common/test_usb_ncm.py "$kernel"
+          python3 devices/common/test_display_bundle.py --bundle "$output" \
+            --objects "$objects" --profile changxing60
+          git rev-parse HEAD > "$output/repository-commit"
+          printf '%s\n' "$KERNEL_REV" > "$output/kernel-source-commit"
+          python3 -c "import json,sys; from pathlib import Path; out=Path(sys.argv[1]); (out/'local-build.json').write_text(json.dumps({'profile':'changxing60','kernel':sys.argv[2],'objects':sys.argv[3],'revision':sys.argv[4]},indent=2)+'\n')" "$output" "$kernel" "$objects" "$KERNEL_REV"
+          ls "$output"
 
       - name: Build patched ModemManager and BlueZ
         run: |
