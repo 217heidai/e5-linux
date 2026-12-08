@@ -218,7 +218,10 @@ if [ ! -f staging_dir/.e5-kernel-ok ]; then
 fi
 echo "== modemmanager"
 make package/modemmanager/clean >/dev/null 2>&1 || true
-make package/modemmanager/compile -j"$JOBS" >/build/log 2>&1 || { tail -80 /build/log; exit 1; }
+make package/modemmanager/compile -j"$JOBS" >/build/log 2>&1 || {
+    echo "parallel modemmanager compile failed; retrying with -j1 V=s"
+    make package/modemmanager/compile -j1 V=s || { echo "modemmanager still fails under -j1; last lines of build log:"; tail -200 /build/log; exit 1; }
+}
 voice_source=$(find build_dir -path "*/modemmanager-*/src/mm-iface-modem-voice.c" -print -quit)
 [ -n "$voice_source" ] || { echo "missing patched voice source" >&2; exit 1; }
 python3 /work/voice-identity.py "$(dirname "$voice_source")"
