@@ -129,6 +129,12 @@ jobs:
           make -j4 CROSS_COMPILE=aarch64-linux-gnu-
           cp busybox "$GITHUB_WORKSPACE/work/busybox/ext/usr/bin/busybox"
           file "$GITHUB_WORKSPACE/work/busybox/ext/usr/bin/busybox"
+          # The packager (tools/build-layout.json: busybox) expects the
+          # installer busybox at work/t551m/busybox (run #14 step 18 failed
+          # on the missing registered input); the rootfs step reads it from
+          # work/busybox/ext/usr/bin/busybox, so place both copies.
+          mkdir -p "$GITHUB_WORKSPACE/work/t551m"
+          cp busybox "$GITHUB_WORKSPACE/work/t551m/busybox"
 
       # The changxing60 kernel build needs the verified M8 platform baseline
       # (tools/build-layout.json: changxing60.platform_config). Build M8 first
