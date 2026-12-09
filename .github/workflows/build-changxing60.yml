@@ -19,6 +19,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   TZ: CST-8
@@ -30,8 +31,35 @@ env:
   WORKSPACE: ${{ github.workspace }}/ci-work
 
 jobs:
+  # The patched block-mount APK is built from the release SDK, which exists
+  # only as an x86_64 program: on the ARM64 runner it runs under QEMU
+  # user-mode emulation and its host tools segfault (run #12, step 13,
+  # exit 139). Build it natively on an x86_64 runner instead and hand the
+  # APK to the main job; build-rootfs.sh verifies the stamp and skips the
+  # rebuild when the APK is already there.
+  block-mount:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build the patched block-mount APK
+        run: |
+          bash openwrt/build-block-mount.sh out/openwrt/block-mount-guarded.apk
+          ls -la out/openwrt/block-mount-guarded.apk*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: block-mount-apk
+          path: |
+            out/openwrt/block-mount-guarded.apk
+            out/openwrt/block-mount-guarded.apk.sha256
+            out/openwrt/block-mount-guarded.apk.build-id
+          if-no-files-found: error
+
   build:
     runs-on: ubuntu-24.04-arm
+    needs: block-mount
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -155,6 +183,15 @@ jobs:
           # Keep e5-openwrt-src: the rootfs step's helpers reuse this tree
           # (build-modemmanager.sh documents it as kept between runs).
           ls out/openwrt/*.apk
+
+      # The block-mount APK was built natively on x86_64 (see the
+      # block-mount job); build-rootfs.sh verifies its stamp and skips
+      # rebuilding it, so the x86_64 SDK never runs under QEMU here.
+      - name: Fetch the block-mount APK built on x86_64
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: block-mount-apk
+          path: out/openwrt
 
       - name: Build the clean generic rootfs
         env:
