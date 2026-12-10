@@ -281,7 +281,15 @@ jobs:
           name: changxing60-busybox
           path: work
 
-      # The block-mount APK was built natively on x86_64 (see the
+      # download-artifact v4 drops the executable bit (README "Permission Loss":
+      # all files land 644); build-rootfs.sh requires an executable busybox
+      # ([ -x ] check, run #17 step 11). Restore it right after the download.
+      - name: Restore the static busybox executable bit
+        run: |
+          chmod +x work/busybox/ext/usr/bin/busybox work/t551m/busybox
+          ls -l work/busybox/ext/usr/bin/busybox work/t551m/busybox
+
+  # The block-mount APK was built natively on x86_64 (see the
       # block-mount job); build-rootfs.sh verifies its stamp and skips
       # rebuilding it, so the x86_64 SDK never runs under QEMU here.
       - name: Fetch the block-mount APK built on x86_64
@@ -378,6 +386,14 @@ jobs:
         with:
           name: changxing60-busybox
           path: work
+
+      # download-artifact v4 drops the executable bit (README "Permission Loss":
+      # all files land 644); the packager expects an executable installer
+      # busybox at work/t551m/busybox. Restore it right after the download.
+      - name: Restore the static busybox executable bit
+        run: |
+          chmod +x work/busybox/ext/usr/bin/busybox work/t551m/busybox
+          ls -l work/busybox/ext/usr/bin/busybox work/t551m/busybox
 
       - name: Fetch the block-mount APK built on x86_64
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
