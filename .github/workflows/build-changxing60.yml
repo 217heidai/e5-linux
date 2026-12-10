@@ -512,6 +512,23 @@ jobs:
             exit 1
           fi
 
+      # build-boot-image.py needs out/boot/f2fs-tools/manifest.json, staged by
+      # boot/prepare-f2fs-tools.py from an ARM64/musl rootfs. The generic
+      # rootfs ships mkfs.f2fs but no fsck.f2fs/resize.f2fs, so run #20 failed
+      # here ("Missing early F2FS tools"). Install f2fs-tools into a
+      # throwaway copy of the rootfs first; the shipped rootfs
+      # ($WORKSPACE/base/e5) is not used as the staging root.
+      - name: Prepare the early F2FS tools bundle
+        run: |
+          rm -rf /tmp/f2fs-root
+          mkdir -p /tmp/f2fs-root
+          tar -xzf "work/openwrt/e5-openwrt-$E5_WRT_VER-generic-rootfs.tar.gz" -C /tmp/f2fs-root
+          docker run --rm --platform linux/arm64 -v /tmp/f2fs-root:/target \
+            --entrypoint /bin/sh "mu300-openwrt-base:$E5_WRT_VER" -ec \
+            'apk --root /target update >/dev/null && apk --root /target --no-scripts add f2fs-tools >/dev/null'
+          python3 boot/prepare-f2fs-tools.py --root /tmp/f2fs-root
+          ls -la out/boot/f2fs-tools/
+
       - name: Assemble the changxing60 package
         if: steps.dumps.outputs.present == 'true'
         run: |
