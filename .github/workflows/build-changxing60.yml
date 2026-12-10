@@ -122,6 +122,11 @@ jobs:
           # tc references the CBQ qdisc (TCA_CBQ_*), removed from Linux 6.8
           # headers; the boot/flash flow never uses tc, so drop the applet.
           sed -i 's/^CONFIG_TC=y/# CONFIG_TC is not set/' .config
+          # android_tools() probes the staged busybox with PATH cleared and
+          # calls its sha256sum as a bare applet name; that needs the
+          # standalone shell, which defconfig leaves off (default n), or
+          # the install fails with "sh: sha256sum: not found".
+sed -i 's/# CONFIG_FEATURE_SH_STANDALONE is not set/CONFIG_FEATURE_SH_STANDALONE=y/' .config
           make -j4 CROSS_COMPILE=aarch64-linux-gnu-
           cp busybox "$GITHUB_WORKSPACE/work/busybox/ext/usr/bin/busybox"
           file "$GITHUB_WORKSPACE/work/busybox/ext/usr/bin/busybox"
