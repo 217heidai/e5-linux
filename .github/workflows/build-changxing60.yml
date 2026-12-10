@@ -352,6 +352,19 @@ jobs:
           # The apk image build-profile-tf.py expects by default.
           docker tag e5-openwrt-base:$E5_WRT_VER mu300-openwrt-base:$E5_WRT_VER
 
+      # The screen daemons (t551m-screen-power, e5-screen-output, ...) are
+      # compiled with the OpenWrt toolchain from the e5-openwrt-src volume,
+      # which only exists on this job's runner. Build them here and ship
+      # the binaries to the package job: its staging reuses them through
+      # build-screen-native.py's input-hash cache and never needs the
+      # toolchain (run #19 failed there with gcc not found, exit 127).
+      # Runs after build-screen-wayland.sh (ModemManager step), which
+      # prepares the wayland-scanner e5-screen-output needs.
+      - name: Build the native screen daemons
+        run: |
+          python3 devices/common/build-screen-native.py
+          ls -la out/native-screen/
+
       # Pack the buildroot volume back to cache so the next run restores it
       # instead of rebuilding the toolchain. Runs only when the rootfs step
       # succeeded -- a failed build must not cache a half-built tree. A
@@ -387,6 +400,7 @@ jobs:
             work/iwinfo-ap-scan
             ci-work/artifacts/lpac
             out/openwrt
+            out/native-screen
           if-no-files-found: error
 
       - name: Upload intermediate build outputs
