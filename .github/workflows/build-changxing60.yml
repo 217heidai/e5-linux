@@ -367,12 +367,12 @@ jobs:
             gzip tar xz-utils ccache
           sudo update-binfmts --enable qemu-x86_64
 
-      # Artifact paths are relative to their common root (ci-work/); download into ci-work/ to restore them.
+      # Artifact paths are relative to their common root (ci-work/kernels/); download into ci-work/kernels/ to restore them.
       - name: Download the changxing60 kernels
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: changxing60-kernels
-          path: ci-work
+          path: ci-work/kernels
 
       - name: Download the rootfs and OpenWrt packages
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
