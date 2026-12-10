@@ -298,6 +298,36 @@ jobs:
           name: block-mount-apk
           path: out/openwrt
 
+      # The OpenWrt buildroot (source + feeds + toolchain) lives in the
+      # Docker volume e5-openwrt-src. GitHub runners are fresh VMs, so the
+      # volume never survives a run on its own: restore it from cache when
+      # present, otherwise the ModemManager step builds it cold (57 min in
+      # run #18). The scripts already skip the toolchain rebuild when the
+      # marker files staging_dir/.e5-toolchain-ok / .e5-kernel-ok exist.
+      # Key covers the tree setup (version + build scripts); restore-keys
+      # falls back to the newest tree for this version when a script
+      # changed (e.g. an E5REV bump) -- the scripts re-apply patches and
+      # regenerate .config on top of it every run.
+      - name: Restore the OpenWrt buildroot volume
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ci-work/openwrt-src.tar.zst
+          key: openwrt-src-${{ runner.os }}-${{ env.E5_WRT_VER }}-${{ hashFiles('openwrt/build-modemmanager.sh', 'openwrt/build-bluez.sh', 'openwrt/build-screen-wayland.sh', 'openwrt/build-hostapd.sh', 'openwrt/build-iwinfo-ap-scan.sh', 'openwrt/build-lpac.sh', 'openwrt/build-rootfs.sh', 'openwrt/hostapd.Dockerfile') }}
+          restore-keys: |
+            openwrt-src-${{ runner.os }}-${{ env.E5_WRT_VER }}-
+        continue-on-error: true
+
+      - name: Unpack the OpenWrt buildroot volume
+        run: |
+          if [ -f ci-work/openwrt-src.tar.zst ]; then
+            echo "cached buildroot volume: $(du -sh ci-work/openwrt-src.tar.zst | cut -f1)"
+            docker run --rm -v e5-openwrt-src:/vol -v "$PWD/ci-work:/backup" alpine:3.22 sh -c 'apk add -q zstd && zstd -dc /backup/openwrt-src.tar.zst | tar -xf - -C /vol'
+            docker run --rm -v e5-openwrt-src:/vol alpine:3.22 du -sh /vol
+            rm -f ci-work/openwrt-src.tar.zst
+          else
+            echo "no cached buildroot volume: cold build"
+          fi
+
       - name: Build patched ModemManager and BlueZ
         run: |
           bash openwrt/build-modemmanager.sh
@@ -321,6 +351,30 @@ jobs:
           ls -la out/openwrt/ work/openwrt/*.tar.gz
           # The apk image build-profile-tf.py expects by default.
           docker tag e5-openwrt-base:$E5_WRT_VER mu300-openwrt-base:$E5_WRT_VER
+
+      # Pack the buildroot volume back to cache so the next run restores it
+      # instead of rebuilding the toolchain. Runs only when the rootfs step
+      # succeeded -- a failed build must not cache a half-built tree. A
+      # save error (same key already cached, or the archive exceeding the
+      # 10 GB repo cache quota) must not fail the build.
+      - name: Pack the OpenWrt buildroot volume
+        run: |
+          df -h
+          docker run --rm -v e5-openwrt-src:/vol alpine:3.22 du -sh /vol
+          docker run --rm -v e5-openwrt-src:/vol -v "$PWD/ci-work:/backup" alpine:3.22 sh -c 'apk add -q zstd && tar --exclude=./log -cf - -C /vol . | zstd -T0 -1 -o /backup/openwrt-src.tar.zst'
+          ls -lh ci-work/openwrt-src.tar.zst
+          df -h
+
+      - name: Save the OpenWrt buildroot volume to cache
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ci-work/openwrt-src.tar.zst
+          key: openwrt-src-${{ runner.os }}-${{ env.E5_WRT_VER }}-${{ hashFiles('openwrt/build-modemmanager.sh', 'openwrt/build-bluez.sh', 'openwrt/build-screen-wayland.sh', 'openwrt/build-hostapd.sh', 'openwrt/build-iwinfo-ap-scan.sh', 'openwrt/build-lpac.sh', 'openwrt/build-rootfs.sh', 'openwrt/hostapd.Dockerfile') }}
+        continue-on-error: true
+
+      - name: Remove the packed volume archive
+        if: always()
+        run: rm -f ci-work/openwrt-src.tar.zst
 
       - name: Upload the rootfs and OpenWrt packages
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
